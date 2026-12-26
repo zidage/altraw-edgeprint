@@ -2,9 +2,9 @@
 
 A digital photo border with a nine-row inkjet imprint. The camera name, ISO and exposure settings come from EXIF. The image supplies the histogram.
 
-![Monument Valley at sunset with a camera imprint and exposure histogram](docs/valley.png)
+![Hong Kong harbour at dusk, with the camera settings and dot-matrix histogram printed on the border](docs/harbour.png)
 
-[Monument Valley 2019](https://commons.wikimedia.org/wiki/File:Monument_Valley_2019.jpg) by PrinceVarkana, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Resized and framed with Edgeprint.
+*Hong Kong harbour · Panasonic DC-S5M2 · ISO 3200 · 28 mm · f/2.8 · 1/60 s*
 
 ## Try it
 
@@ -21,11 +21,11 @@ python frame.py original.NEF preview.png --preview JpgFromRaw --width 1600
 - Use `--metadata` to read the shooting data and file number from the original when an edited photo lacks EXIF. A camera model and positive ISO are required. Missing optional fields are omitted. The renderer supports uppercase Latin letters, numbers and common punctuation.
 - `--preview JpgFromRaw` and `--preview PreviewImage` request a specific embedded JPEG from a RAW file. This demo does not develop RAW data.
 - `--width` reduces the photo width before framing. Omit it for full size. Ink options are `amber`, `bone` and `ice`.
-- The last four digits at the end of a source filename can help locate the original. Pass `--no-index` to hide them. The example uses this option because 2019 is a year. The exported file omits source EXIF. Text visible on the image remains visible when shared.
+- The file symbol and `5429` in the harbour example show the last four digits of the source filename. Pass `--no-index` to hide them. The exported file omits source EXIF. Text printed on the border remains visible when shared.
 
 ## Read the histogram
 
-![Enlarged print showing paired columns of dots](docs/dots.png)
+![The harbour photo's histogram enlarged to show the paired columns of ink drops and solid brackets](docs/harbour-dots.png)
 
 Each of the 32 bins covers eight consecutive sRGB luma codes, from black on the left to white on the right. Luma is computed from the rendered image before framing, using weights 0.2126, 0.7152 and 0.0722. This describes the displayed tones and cannot establish RAW sensor clipping.
 
