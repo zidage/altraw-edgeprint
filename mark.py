@@ -4,12 +4,13 @@ from functools import lru_cache
 import math
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 ROWS = 9
 COLUMNS = 481
 BINS = 32
 CHART_SPAN = 3 * BINS + 8
+SCALE_START = 320
 
 # Original 7-column, 9-row head instructions, written as xy pairs. Coordinates
 # mark drop centres. Each segment emits one drop per step on its dominant axis.
@@ -127,29 +128,47 @@ def bracket_mask(width, height, right):
     return mask.resize((width, height), Image.Resampling.BOX)
 
 
-def register(top):
-    a = np.zeros((ROWS, COLUMNS), dtype=bool)
-    mid = COLUMNS // 2
-    a[-1, mid - 3 : mid + 4] = True
-    a[-5:, mid] = True
-    return a if top else a[::-1].copy()
+def preprint(width, height, chart_right=None):
+    """The upper plate carries a fixed scale. The lower one carries the brackets."""
+    scale = 4
+    pitch = width * scale / COLUMNS
+    plate = Image.new("L", (width * scale, height * scale))
+    draw = ImageDraw.Draw(plate)
+
+    def bar(col, y, w, h):
+        left = round((col + 0.5 - w / 2) * pitch)
+        top = round(height * scale / 2 + y * pitch)
+        draw.rectangle((left, top, left + round(w * pitch) - 1, top + round(h * pitch) - 1), 255)
+
+    bar(COLUMNS // 2, 3.6, 7, 0.9)
+    bar(COLUMNS // 2, -0.5, 0.9, 5)
+    if chart_right is None:
+        for i in range(25):
+            length = 4 if i % 3 == 0 else 2
+            bar(SCALE_START + 2 * i, 4.5 - length, 0.78, length)
+    else:
+        plate = plate.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    mask = plate.resize((width, height), Image.Resampling.BOX)
+    if chart_right is not None:
+        brackets = bracket_mask(width, height, chart_right)
+        mask.paste(255, (0, 0, width, height), brackets)
+    return mask
 
 
 def upper(camera, iso):
-    a = register(True)
+    a = np.zeros((ROWS, COLUMNS), dtype=bool)
     if label_width(camera) > 222:
         raise ValueError("Camera name exceeds the space before the centre mark.")
     label(a, 10, camera)
     x = COLUMNS - 10 - label_width(iso)
     label(a, x, iso)
     x -= label_width("ISO") + 6
+    if x < SCALE_START + 55:
+        raise ValueError("ISO exceeds the space after the printed scale.")
     label(a, x, "ISO")
     # Mark the nearest third stop. A short end line replaces the pointer outside the scale.
-    start = x - 62
-    for i in range(25):
-        a[-(4 if i % 3 == 0 else 2) :, start + 2 * i] = True
     stop = 3 * math.log2(int(iso) / 100)
-    x = start + 2 * min(24, max(0, round(stop)))
+    x = SCALE_START + 2 * min(24, max(0, round(stop)))
     a[:3, x] = True
     if 0 <= stop <= 24:
         a[0, x - 2 : x + 3] = True
@@ -158,7 +177,7 @@ def upper(camera, iso):
 
 
 def lower(fields, heights, ident):
-    a = register(False)
+    a = np.zeros((ROWS, COLUMNS), dtype=bool)
     text = "   ".join(fields)
     if label_width(text) > 222:
         raise ValueError("Exposure settings exceed the space before the centre mark.")
@@ -179,30 +198,3 @@ def lower(fields, heights, ident):
         right = x - 13
     chart(a, right, heights)
     return a, right
-
-
-def develop(swath, width, height, color, rng):
-    """Render only the on/off decisions already present in the binary swath."""
-    pitch = width / COLUMNS
-    scale = max(2, math.ceil(14 / pitch))
-    plate = Image.new("L", (width * scale, height * scale))
-    draw = ImageDraw.Draw(plate)
-    for col, row in zip(*np.nonzero(swath.T)):
-        dx, dy = rng.normal(0, 0.038, 2)
-        x = (col + 0.5 + dx + 0.018 * (row - 4)) * pitch * scale
-        y = (height / 2 + (row - 4 + dy) * pitch) * scale
-        r = (0.502 + rng.normal(0, 0.014)) * pitch * scale
-        draw.ellipse((round(x - r), round(y - r), round(x + r), round(y + r)), 255)
-    mask = plate.resize((width, height), Image.Resampling.LANCZOS)
-
-    def bleed(radius):
-        blurred = mask.filter(ImageFilter.GaussianBlur(radius * pitch))
-        return np.asarray(blurred, dtype=np.float32) / 255
-
-    a = bleed(0.07) + 0.17 * bleed(0.47) + 0.055 * bleed(1.2)
-    a *= rng.standard_normal((height, width), dtype=np.float32) * 0.038 + 0.96
-    base = rng.standard_normal((height, width), dtype=np.float32) * 1.55 + 12
-    result = np.empty((height, width, 3), dtype=np.uint8)
-    for k, tone in enumerate(color):
-        result[:, :, k] = np.clip(base + (k == 2) + a * (tone - 12), 0, 255)
-    return Image.fromarray(result)

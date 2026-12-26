@@ -13,7 +13,8 @@ from typing import NamedTuple
 import numpy as np
 from PIL import Image, ImageCms, ImageDraw, ImageOps
 
-from mark import HEAD, upper, lower, histogram, develop, bracket_mask
+from mark import HEAD, upper, lower, histogram, bracket_mask, preprint
+from printscan import MATERIALS, SCANS, develop, transfer_bits
 
 SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
 COLORS = {"amber": (255, 178, 81), "bone": (232, 227, 199), "ice": (163, 224, 235)}
@@ -95,29 +96,30 @@ def swaths(im, tags, filename, index=True):
     return Pattern(upper(camera, iso), bottom, right)
 
 
-def frame(im, bands, ink="amber"):
+def frame(im, bands, ink=None, *, material="technical", scan="reflection", strength=1.0):
     w, h = im.size
     if w < 600:
         raise ValueError("The demo needs at least 600 image pixels across.")
     side = round(w * 0.021)
     width = w + side * 2
     band = round(width * 0.058)
+    base = MATERIALS[material].base
     rng = np.random.default_rng(2718)
     out = Image.new("RGB", (width, h + 2 * band))
     sides = Image.fromarray(
         np.clip(
-            rng.standard_normal((h, side * 2, 1), dtype=np.float32) * 1.55
-            + np.float32([12, 12, 13]),
+            rng.standard_normal((h, side * 2, 1), dtype=np.float32) * 1.55 + np.float32(base),
             0,
             255,
         ).astype("uint8")
     )
     out.paste(sides.crop((0, 0, side, h)), (0, band))
     out.paste(sides.crop((side, 0, side * 2, h)), (side + w, band))
-    out.paste(develop(bands.top, width, band, COLORS[ink], rng), (0, 0))
-    strip = develop(bands.bottom, width, band, COLORS[ink], rng)
-    strip.paste(COLORS[ink], (0, 0, width, band), bracket_mask(width, band, bands.chart_right))
-    out.paste(strip, (0, h + band))
+    for y, swath, right in ((0, bands.top, None), (h + band, bands.bottom, bands.chart_right)):
+        strip = develop(
+            swath, width, band, material, COLORS[ink] if ink else None, scan, strength, rng, right
+        )
+        out.paste(strip, (0, y))
     out.paste(im, (side, band))
     r = max(1, round(min(w, h) * 0.023))
     corner = Image.new("L", (r * 4, r * 4))
@@ -130,7 +132,7 @@ def frame(im, bands, ink="amber"):
             m = ImageOps.mirror(mask) if right else mask
             if bottom:
                 m = ImageOps.flip(m)
-            out.paste((12, 12, 13), (x, y, x + r, y + r), ImageOps.invert(m))
+            out.paste(base, (x, y, x + r, y + r), ImageOps.invert(m))
     return out
 
 
@@ -149,7 +151,12 @@ def main():
     parser.add_argument(
         "--dots", type=Path, help="Write both one-bit print swaths to a new directory"
     )
-    parser.add_argument("--ink", choices=list(COLORS), default="amber")
+    parser.add_argument("--ink", choices=list(COLORS), help="Override the variable print colour")
+    parser.add_argument("--material", choices=list(MATERIALS), default="technical")
+    parser.add_argument("--scan", choices=SCANS, default="reflection")
+    parser.add_argument(
+        "--scan-strength", type=float, default=1.0, help="Optical effect from 0 to 2"
+    )
     parser.add_argument("--no-index", action="store_true")
     parser.add_argument("--width", type=int, help="Resize image area to this width before marking")
     a = parser.parse_args()
@@ -167,14 +174,19 @@ def main():
             (a.width, max(1, round(im.height * a.width / im.width))), Image.Resampling.LANCZOS
         )
     bands = swaths(im, tags, original, not a.no_index)
-    out = frame(im, bands, a.ink)
+    out = frame(im, bands, a.ink, material=a.material, scan=a.scan, strength=a.scan_strength)
     if a.dots:
         a.dots.mkdir()
-        for name, band in (("top", bands.top), ("bottom", bands.bottom)):
+        height = (out.height - im.height) // 2
+        for name, band, right in (
+            ("top", bands.top, None),
+            ("bottom", bands.bottom, bands.chart_right),
+        ):
             Image.fromarray(band).save(a.dots / (name + ".png"))
-        bracket_mask(out.width, (out.height - im.height) // 2, bands.chart_right).save(
-            a.dots / "brackets.png"
-        )
+            preprint(out.width, height, right).save(a.dots / (name + "-fixed.png"))
+            if a.material != "industrial":
+                Image.fromarray(transfer_bits(band)).save(a.dots / (name + "-transfer.png"))
+        bracket_mask(out.width, height, bands.chart_right).save(a.dots / "brackets.png")
     with a.out.open("xb") as f:
         out.save(f, format="PNG", icc_profile=SRGB.tobytes())
     print(a.out, out.size, settings(tags))
